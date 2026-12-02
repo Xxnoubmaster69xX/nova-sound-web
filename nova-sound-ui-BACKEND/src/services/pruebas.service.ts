@@ -54,6 +54,9 @@ export class PruebasService {
     if (orden.estado === 'Cancelada' || orden.estado === 'Completada') {
       throw errorConEstado(`La orden ${orden.folio} está ${orden.estado}; no admite más pruebas.`, 400);
     }
+    if (orden.estado === 'Pausada') {
+      throw errorConEstado(`La orden ${orden.folio} está Pausada; debe reanudarse en Órdenes antes de seguir probando.`, 400);
+    }
 
     const client = await this.dbPool.connect();
 

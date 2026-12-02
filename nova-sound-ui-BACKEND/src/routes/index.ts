@@ -94,6 +94,9 @@ apiRouter.get('/ordenes/:id/historial', requireAnyPermission(['ORDENES_GESTIONAR
 apiRouter.patch('/ordenes/:id', requirePermission('ORDENES_GESTIONAR'), OrdenesController.update);
 apiRouter.put('/ordenes/:id', requirePermission('ORDENES_GESTIONAR'), OrdenesController.update);
 apiRouter.patch('/ordenes/:id/asignar-linea', requirePermission('ORDENES_GESTIONAR'), OrdenesController.asignarLinea);
+apiRouter.patch('/ordenes/:id/completar', requirePermission('ORDENES_GESTIONAR'), OrdenesController.completar);
+apiRouter.patch('/ordenes/:id/pausar', requirePermission('ORDENES_GESTIONAR'), OrdenesController.pausar);
+apiRouter.patch('/ordenes/:id/reanudar', requirePermission('ORDENES_GESTIONAR'), OrdenesController.reanudar);
 apiRouter.get('/objetivos', requireAnyPermission(['REPORTES_CONSULTAR', 'ENSAMBLE_REGISTRAR', 'ORDENES_GESTIONAR']), ReportesController.getObjetivos);
 apiRouter.post('/objetivos', requirePermission('ORDENES_GESTIONAR'), ReportesController.upsertObjetivo);
 apiRouter.put('/objetivos/:id', requirePermission('ORDENES_GESTIONAR'), ReportesController.actualizarObjetivo);

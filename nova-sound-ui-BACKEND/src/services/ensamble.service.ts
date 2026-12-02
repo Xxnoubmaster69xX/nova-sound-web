@@ -48,6 +48,9 @@ export class EnsambleService {
       if (orden.estado === 'Cancelada' || orden.estado === 'Completada') {
         throw errorConEstado(`La orden ${orden.folio} está ${orden.estado}; no admite más ensamble.`, 400);
       }
+      if (orden.estado === 'Pausada') {
+        throw errorConEstado(`La orden ${orden.folio} está Pausada; debe reanudarse en Órdenes antes de seguir ensamblando.`, 400);
+      }
 
       // F-02 / RF-33: no se ensambla más que lo pendiente de la orden
       const sumaRes = await client.query('SELECT COALESCE(SUM(cantidad), 0)::int AS total FROM ensamble WHERE id_orden = $1', [data.id_orden]);

@@ -22,7 +22,7 @@ function generarSiguienteFolio(lista: Orden[]): string {
 }
 
 export default function OrdenesStation() {
-  const { ordenes, crearOrden, actualizarOrden, cancelarOrden, importarOrdenesCsv, asignarLineaOrden, tienePermiso } = usePlanta();
+  const { ordenes, crearOrden, actualizarOrden, cancelarOrden, completarOrden, pausarOrden, importarOrdenesCsv, asignarLineaOrden, tienePermiso } = usePlanta();
   const puedeGestionar = tienePermiso('ORDENES_GESTIONAR');
 
   const [folio, setFolio] = useState(() => generarSiguienteFolio(ordenes));
@@ -125,6 +125,57 @@ export default function OrdenesStation() {
       res.ok
         ? { tipo: 'ok', texto: `Orden ${ordenSeleccionada.folio} cancelada` }
         : { tipo: 'err', texto: res.error || 'No se pudo cancelar la orden' }
+    );
+  };
+
+  // Se habilita cuando toda la cantidad está ensamblada y cada pieza pasó por Prueba funcional
+  const estadoCerrado = (e?: string) => e === 'Completada' || e === 'Terminada' || e === 'Cancelada';
+  const ensambladasSel = ordenSeleccionada?.piezas_ensambladas ?? 0;
+  const probadasSel = ordenSeleccionada?.piezas_probadas ?? 0;
+  const motivoNoCompletar = !ordenSeleccionada
+    ? 'Seleccione una orden'
+    : estadoCerrado(ordenSeleccionada.estado)
+    ? `La orden ya está ${ordenSeleccionada.estado}`
+    : ordenSeleccionada.estado === 'Pausada'
+    ? 'Orden pausada: reanúdela para continuar'
+    : ensambladasSel < ordenSeleccionada.cantidad
+    ? `Ensambladas ${ensambladasSel} de ${ordenSeleccionada.cantidad} piezas`
+    : probadasSel < ensambladasSel
+    ? `Faltan ${ensambladasSel - probadasSel} pieza(s) por pasar a Prueba funcional`
+    : null;
+
+  const handleCompletarOrden = async () => {
+    if (!ordenSeleccionada || !puedeGestionar || motivoNoCompletar) return;
+    const comentario = window.prompt(
+      `¿Marcar la orden ${ordenSeleccionada.folio} como COMPLETADA? (${ensambladasSel}/${ordenSeleccionada.cantidad} piezas)
+Ya no admitirá más ensamble ni pruebas. Comentario opcional:`,
+      ''
+    );
+    if (comentario === null) return;
+    const res = await completarOrden(ordenSeleccionada.id, comentario);
+    setMensaje(
+      res.ok
+        ? { tipo: 'ok', texto: `Orden ${ordenSeleccionada.folio} completada` }
+        : { tipo: 'err', texto: res.error || 'No se pudo completar la orden' }
+    );
+  };
+
+  const estaPausada = ordenSeleccionada?.estado === 'Pausada';
+  const handlePausarOrden = async () => {
+    if (!ordenSeleccionada || !puedeGestionar) return;
+    const pausar = !estaPausada;
+    const motivo = window.prompt(
+      pausar
+        ? `Motivo para pausar la orden ${ordenSeleccionada.folio} (mínimo 5 caracteres).\nMientras esté pausada no admitirá ensamble ni pruebas:`
+        : `¿Reanudar la orden ${ordenSeleccionada.folio}? Comentario opcional:`,
+      ''
+    );
+    if (motivo === null) return;
+    const res = await pausarOrden(ordenSeleccionada.id, pausar, motivo);
+    setMensaje(
+      res.ok
+        ? { tipo: 'ok', texto: `Orden ${ordenSeleccionada.folio} ${pausar ? 'pausada' : 'reanudada'}` }
+        : { tipo: 'err', texto: res.error || `No se pudo ${pausar ? 'pausar' : 'reanudar'} la orden` }
     );
   };
 
@@ -355,6 +406,8 @@ export default function OrdenesStation() {
                                         ? 'badge-accent'
                                         : estadoVisible === 'Asignada'
                                         ? 'badge-info'
+                                        : estadoVisible === 'Pausada'
+                                        ? 'badge-warn'
                                         : estadoVisible === 'Completada' || estadoVisible === 'Terminada'
                                         ? 'badge-ok'
                                         : 'badge-dark'
@@ -427,6 +480,11 @@ export default function OrdenesStation() {
               >
                 <span>
                   Seleccionada: <strong>{ordenSeleccionada ? ordenSeleccionada.folio : 'Ninguna'}</strong>
+                  {ordenSeleccionada && (
+                    <span style={{ marginLeft: '0.75rem', color: 'var(--text-muted)' }}>
+                      {motivoNoCompletar ? `· ${motivoNoCompletar}` : '· Lista para completar'}
+                    </span>
+                  )}
                 </span>
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
                   <button
@@ -449,7 +507,27 @@ export default function OrdenesStation() {
                   </button>
                   <button
                     type="button"
-                    disabled={!ordenSeleccionada || !puedeGestionar}
+                    disabled={!ordenSeleccionada || !puedeGestionar || estadoCerrado(ordenSeleccionada?.estado)}
+                    onClick={() => void handlePausarOrden()}
+                    title={estaPausada ? 'Reanudar la producción de la orden' : 'Detener ensamble y pruebas de la orden'}
+                    className="btn btn-outline"
+                    style={{ height: '1.9rem', padding: '0 0.75rem', fontSize: '0.7rem' }}
+                  >
+                    {estaPausada ? 'REANUDAR ORDEN' : 'PAUSAR ORDEN'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!puedeGestionar || motivoNoCompletar !== null}
+                    onClick={() => void handleCompletarOrden()}
+                    title={motivoNoCompletar ?? 'Marcar la orden como completada'}
+                    className="btn btn-yellow"
+                    style={{ height: '1.9rem', padding: '0 0.75rem', fontSize: '0.7rem' }}
+                  >
+                    COMPLETAR ORDEN
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!ordenSeleccionada || !puedeGestionar || estadoCerrado(ordenSeleccionada?.estado)}
                     onClick={() => void handleCancelarOrden()}
                     className="btn btn-danger"
                     style={{ height: '1.9rem', padding: '0 0.75rem', fontSize: '0.7rem' }}

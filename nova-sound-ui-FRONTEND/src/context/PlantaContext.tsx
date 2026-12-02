@@ -257,6 +257,8 @@ export interface PlantaContextType {
     }
   ) => Promise<{ ok: boolean; error?: string }>;
   cancelarOrden: (idOrden: number, motivo: string) => Promise<{ ok: boolean; error?: string }>;
+  completarOrden: (idOrden: number, comentario?: string) => Promise<{ ok: boolean; error?: string }>;
+  pausarOrden: (idOrden: number, pausar: boolean, motivo: string) => Promise<{ ok: boolean; error?: string }>;
   cancelarEmbarque: (idEmbarque: number, motivo: string) => Promise<{ ok: boolean; error?: string }>;
   importarOrdenesCsv: (
     textoCsv: string
@@ -1310,6 +1312,27 @@ export const PlantaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return { ok: true };
   };
 
+  // Cierre formal de la orden; el servidor valida ensamble y prueba funcional completos
+  const completarOrden = async (idOrden: number, comentario?: string) => {
+    const res = await ordenesApi.completar(idOrden, comentario?.trim() || undefined);
+    if (!res.ok) return { ok: false, error: res.error };
+    await cargarOperacionCore();
+    return { ok: true };
+  };
+
+  // Pausar (con motivo) o reanudar la orden; mientras está pausada no admite ensamble ni pruebas
+  const pausarOrden = async (idOrden: number, pausar: boolean, motivo: string) => {
+    if (pausar && (!motivo || motivo.trim().length < 5)) {
+      return { ok: false, error: 'Indique el motivo de la pausa (mínimo 5 caracteres).' };
+    }
+    const res = pausar
+      ? await ordenesApi.pausar(idOrden, motivo.trim())
+      : await ordenesApi.reanudar(idOrden, motivo.trim() || undefined);
+    if (!res.ok) return { ok: false, error: res.error };
+    await cargarOperacionCore();
+    return { ok: true };
+  };
+
   // Cancelar un embarque no despachado: libera sus cajas y queda en el historial
   const cancelarEmbarque = async (idEmbarque: number, motivo: string) => {
     if (!motivo || motivo.trim().length < 5) return { ok: false, error: 'Indique el motivo de la cancelación (mínimo 5 caracteres).' };
@@ -1869,6 +1892,8 @@ export const PlantaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     versionCatalogos,
     recargarCatalogos,
     cancelarOrden,
+    completarOrden,
+    pausarOrden,
     cancelarEmbarque,
     importarOrdenesCsv,
     asignarLineaOrden,

@@ -224,6 +224,21 @@ export const ordenesApi = {
       method: 'PATCH',
       body: JSON.stringify({ id_linea: idLinea, id_usuario: idUsuario, motivo }),
     }),
+  completar: (idOrden: number, comentario?: string) =>
+    apiRequest<ApiActionResponse>(`/ordenes/${idOrden}/completar`, {
+      method: 'PATCH',
+      body: JSON.stringify({ comentario }),
+    }),
+  pausar: (idOrden: number, motivo: string) =>
+    apiRequest<ApiActionResponse>(`/ordenes/${idOrden}/pausar`, {
+      method: 'PATCH',
+      body: JSON.stringify({ motivo }),
+    }),
+  reanudar: (idOrden: number, motivo?: string) =>
+    apiRequest<ApiActionResponse>(`/ordenes/${idOrden}/reanudar`, {
+      method: 'PATCH',
+      body: JSON.stringify({ motivo }),
+    }),
 };
 
 export const ensambleApi = {
