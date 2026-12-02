@@ -18,7 +18,7 @@ export default function PruebasStation() {
 
   // F-02: solo órdenes de la línea de la sesión que admiten producción
   const ordenesLinea = ordenes.filter(
-    (o) => o.id_linea_asignada === sesion.linea.id && o.estado !== 'Cancelada' && o.estado !== 'Completada'
+    (o) => o.id_linea_asignada === sesion.linea.id && o.estado !== 'Cancelada' && o.estado !== 'Completada' && o.estado !== 'Pausada'
   );
   const [ordenId, setOrdenId] = useState<number>(ordenesLinea[0]?.id || 0);
   // CASO-02: 0 = pieza nueva; si no, id de la prueba reprobada que se repite

@@ -28,6 +28,7 @@ export default function EnsambleStation() {
       o.id_linea_asignada === sesion.linea.id &&
       o.estado !== 'Cancelada' &&
       o.estado !== 'Completada' &&
+      o.estado !== 'Pausada' &&
       (o.piezas_ensambladas || 0) < o.cantidad
   );
   const [ordenSeleccionadaId, setOrdenSeleccionadaId] = useState<number>(ordenesLinea[0]?.id || 0);

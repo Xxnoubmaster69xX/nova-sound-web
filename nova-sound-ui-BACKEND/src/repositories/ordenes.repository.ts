@@ -238,6 +238,150 @@ export class OrdenesRepository {
     }
   }
 
+  // Cierre formal de la orden: solo cuando ya se ensambló toda la cantidad y cada pieza pasó por
+  // Prueba funcional (incluidas las re-pruebas de las reprobadas). Completar antes bloquearía Pruebas.
+  async completar(idOrden: number, idUsuario: number, comentario?: string): Promise<Orden | null> {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const prevRes = await client.query('SELECT * FROM ordenes WHERE id = $1 FOR UPDATE', [idOrden]);
+      const prev = prevRes.rows[0];
+      if (!prev) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      if (prev.estado === 'Completada' || prev.estado === 'Cancelada') {
+        throw errorConEstado(`La orden ${prev.folio} ya está ${prev.estado}.`, 409);
+      }
+      if (prev.estado === 'Pausada') {
+        throw errorConEstado(`La orden ${prev.folio} está Pausada; reanúdela antes de completarla.`, 400);
+      }
+
+      const avanceRes = await client.query(
+        `SELECT
+           (SELECT COALESCE(SUM(cantidad), 0) FROM ensamble WHERE id_orden = $1)::int AS ensambladas,
+           (SELECT COUNT(*) FROM prueba_funcional WHERE id_orden = $1 AND id_prueba_origen IS NULL)::int AS probadas,
+           (SELECT COUNT(*) FROM prueba_funcional pf
+             WHERE pf.id_orden = $1 AND pf.estado_prueba = 'Reprobada'
+               AND NOT EXISTS (SELECT 1 FROM prueba_funcional r WHERE r.id_prueba_origen = pf.id))::int AS reprobadas_pendientes`,
+        [idOrden]
+      );
+      const { ensambladas, probadas, reprobadas_pendientes } = avanceRes.rows[0];
+      const cantidad = Number(prev.cantidad);
+
+      if (ensambladas < cantidad) {
+        throw errorConEstado(
+          `La orden ${prev.folio} no se puede completar: lleva ${ensambladas} de ${cantidad} piezas ensambladas.`,
+          400
+        );
+      }
+      if (probadas < ensambladas) {
+        throw errorConEstado(
+          `La orden ${prev.folio} no se puede completar: faltan ${ensambladas - probadas} pieza(s) por pasar a Prueba funcional.`,
+          400
+        );
+      }
+      if (reprobadas_pendientes > 0) {
+        throw errorConEstado(
+          `La orden ${prev.folio} no se puede completar: tiene ${reprobadas_pendientes} pieza(s) reprobada(s) pendientes de re-prueba.`,
+          400
+        );
+      }
+
+      const res = await client.query(`UPDATE ordenes SET estado = 'Completada' WHERE id = $1 RETURNING *;`, [idOrden]);
+      const actualizada = res.rows[0];
+      const nota = comentario?.trim() || 'Producción terminada: ensamble y prueba funcional completos';
+
+      await client.query(
+        `INSERT INTO historial_ordenes (id_orden, id_usuario, accion, estado_anterior, estado_nuevo, comentario)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [idOrden, idUsuario, 'Orden Completada', prev.estado, 'Completada', `${nota} (${ensambladas}/${cantidad} piezas)`]
+      );
+
+      await registrarAuditoria(client, {
+        id_usuario: idUsuario,
+        modulo: 'Órdenes',
+        accion: `Orden ${actualizada.folio} completada`,
+        entidad: 'ordenes',
+        id_registro: idOrden,
+        antes: JSON.stringify({ estado: prev.estado }),
+        despues: JSON.stringify({ estado: 'Completada', ensambladas, probadas }),
+        motivo: nota,
+      });
+
+      await client.query('COMMIT');
+      return actualizada;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  // Pausar detiene Ensamble y Pruebas de la orden (exige motivo). Reanudar la regresa al estado que le
+  // corresponde según su avance: En Proceso si ya hay piezas ensambladas; si no, Asignada o Programada.
+  async cambiarPausa(idOrden: number, pausar: boolean, idUsuario: number, motivo?: string): Promise<Orden | null> {
+    const motivoLimpio = motivo?.trim() ?? '';
+    if (pausar && motivoLimpio.length < 5) {
+      throw errorConEstado('Indique el motivo de la pausa (mínimo 5 caracteres).', 400);
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const prevRes = await client.query('SELECT * FROM ordenes WHERE id = $1 FOR UPDATE', [idOrden]);
+      const prev = prevRes.rows[0];
+      if (!prev) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      if (prev.estado === 'Completada' || prev.estado === 'Cancelada') {
+        throw errorConEstado(`La orden ${prev.folio} está ${prev.estado}; no se puede ${pausar ? 'pausar' : 'reanudar'}.`, 409);
+      }
+      if (pausar && prev.estado === 'Pausada') {
+        throw errorConEstado(`La orden ${prev.folio} ya está Pausada.`, 409);
+      }
+      if (!pausar && prev.estado !== 'Pausada') {
+        throw errorConEstado(`La orden ${prev.folio} no está Pausada.`, 409);
+      }
+
+      let estadoNuevo = 'Pausada';
+      if (!pausar) {
+        const ens = await client.query('SELECT COALESCE(SUM(cantidad), 0)::int AS total FROM ensamble WHERE id_orden = $1', [idOrden]);
+        estadoNuevo = Number(ens.rows[0].total) > 0 ? 'En Proceso' : prev.id_linea_asignada ? 'Asignada' : 'Programada';
+      }
+
+      const res = await client.query('UPDATE ordenes SET estado = $1 WHERE id = $2 RETURNING *;', [estadoNuevo, idOrden]);
+      const actualizada = res.rows[0];
+      const nota = motivoLimpio || 'Producción reanudada';
+
+      await client.query(
+        `INSERT INTO historial_ordenes (id_orden, id_usuario, accion, estado_anterior, estado_nuevo, comentario)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [idOrden, idUsuario, pausar ? 'Pausa de Orden' : 'Reanudación de Orden', prev.estado, estadoNuevo, `Motivo: ${nota}`]
+      );
+
+      await registrarAuditoria(client, {
+        id_usuario: idUsuario,
+        modulo: 'Órdenes',
+        accion: `Orden ${actualizada.folio} ${pausar ? 'pausada' : 'reanudada'}`,
+        entidad: 'ordenes',
+        id_registro: idOrden,
+        antes: JSON.stringify({ estado: prev.estado }),
+        despues: JSON.stringify({ estado: estadoNuevo }),
+        motivo: nota,
+      });
+
+      await client.query('COMMIT');
+      return actualizada;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   async update(
     idOrden: number,
     data: {
@@ -255,6 +399,14 @@ export class OrdenesRepository {
   ): Promise<Orden | null> {
     const prev = await this.getById(idOrden);
     if (!prev) return null;
+
+    // Completar y pausar tienen su propio flujo con validaciones (PATCH /ordenes/:id/completar | pausar)
+    if (data.estado === 'Completada' && prev.estado !== 'Completada') {
+      throw errorConEstado('Para completar una orden use la acción "Completar orden".', 400);
+    }
+    if (data.estado === 'Pausada' && prev.estado !== 'Pausada') {
+      throw errorConEstado('Para pausar una orden use la acción "Pausar orden".', 400);
+    }
 
     // RN-03: con unidades ya emitidas, el modelo y el color de la orden no cambian
     const cambiaModelo = data.id_modelo !== undefined && Number(data.id_modelo) !== Number(prev.id_modelo);

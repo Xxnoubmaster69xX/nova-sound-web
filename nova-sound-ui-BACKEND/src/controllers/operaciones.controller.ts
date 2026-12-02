@@ -351,6 +351,50 @@ export class OrdenesController {
     }
   }
 
+  // Cierre formal: la orden pasa a Completada cuando ensamble y prueba funcional están completos
+  static async completar(req: Request, res: Response) {
+    try {
+      const idOrden = Number(req.params.id);
+      if (isNaN(idOrden) || idOrden <= 0) {
+        return res.status(400).json({ error: 'ID de orden no válido.' });
+      }
+      const comentario = typeof req.body?.comentario === 'string' ? req.body.comentario.slice(0, 500) : undefined;
+      const updated = await ordenesRepo.completar(idOrden, actorId(req), comentario);
+      if (!updated) {
+        return res.status(404).json({ error: `La orden ${idOrden} no fue encontrada.` });
+      }
+      res.json({ ok: true, mensaje: `Orden ${updated.folio} completada.`, data: updated });
+    } catch (err: any) {
+      responderError(res, err);
+    }
+  }
+
+  // Pausar / reanudar la orden (la pausa exige motivo)
+  static async pausar(req: Request, res: Response) {
+    return OrdenesController.cambiarPausa(req, res, true);
+  }
+
+  static async reanudar(req: Request, res: Response) {
+    return OrdenesController.cambiarPausa(req, res, false);
+  }
+
+  private static async cambiarPausa(req: Request, res: Response, pausar: boolean) {
+    try {
+      const idOrden = Number(req.params.id);
+      if (isNaN(idOrden) || idOrden <= 0) {
+        return res.status(400).json({ error: 'ID de orden no válido.' });
+      }
+      const motivo = typeof req.body?.motivo === 'string' ? req.body.motivo.slice(0, 500) : undefined;
+      const updated = await ordenesRepo.cambiarPausa(idOrden, pausar, actorId(req), motivo);
+      if (!updated) {
+        return res.status(404).json({ error: `La orden ${idOrden} no fue encontrada.` });
+      }
+      res.json({ ok: true, mensaje: `Orden ${updated.folio} ${pausar ? 'pausada' : 'reanudada'}.`, data: updated });
+    } catch (err: any) {
+      responderError(res, err);
+    }
+  }
+
   // DOC-02: línea de tiempo de la orden
   static async getHistorial(req: Request, res: Response) {
     try {
